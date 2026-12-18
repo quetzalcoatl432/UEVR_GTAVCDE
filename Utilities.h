@@ -10,6 +10,12 @@ private:
 public:
 	static uevr::API::UObject* KismetMathLibrary;
 	static void InitHelperClasses();
+	// Writes to GTAVCDE_probe.txt in the profile folder and to the UEVR log at error level
+	// (info level is hidden with the default UEVR log level).
+	static void Probe(const char* fmt, ...);
+	static std::string probeFilePath;
+	static bool probeEnabled;         // ProbeLog setting
+
 	static glm::fvec3 OffsetLocalPositionFromWorld(glm::fvec3 worldPosition, glm::fvec3 forwardVector, glm::fvec3 upVector, glm::fvec3 rightVector, glm::fvec3 offsets);
 
 

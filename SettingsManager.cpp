@@ -3,8 +3,8 @@
 void SettingsManager::InitSettingsManager()
 {
 	GetAllConfigFilePaths();
-	uevr::API::get()->log_info("%s", uevrConfigFilePath.c_str());
-	uevr::API::get()->log_info("%s", pluginConfigFilePath.c_str());
+	if (debugMod) uevr::API::get()->log_info("%s", uevrConfigFilePath.c_str());
+	if (debugMod) uevr::API::get()->log_info("%s", pluginConfigFilePath.c_str());
 	FetchUevrSettings(false);
 	FetchPluginSettings();
 }
@@ -50,6 +50,52 @@ void SettingsManager::FetchPluginSettings()
 	flying_LerpPitch = SettingsManager::GetBoolValueFromFile(pluginConfigFilePath, "Flying_LerpPitch", true);
 	flying_LerpRoll = SettingsManager::GetBoolValueFromFile(pluginConfigFilePath, "Flying_LerpRoll", true);
 	flying_LerpYaw = SettingsManager::GetBoolValueFromFile(pluginConfigFilePath, "Flying_LerpYaw", true);
+
+	probeLog = GetBoolValueFromFile(pluginConfigFilePath, "ProbeLog", false);
+	perfLog = GetBoolValueFromFile(pluginConfigFilePath, "PerfLog", false);
+	cameraHeadAim = GetBoolValueFromFile(pluginConfigFilePath, "CameraHeadAim", true);
+	debugMod = GetBoolValueFromFile(pluginConfigFilePath, "DebugLog", false);
+	enableMemoryPatches = GetBoolValueFromFile(pluginConfigFilePath, "EnableMemoryPatches", true);
+	static const char* groups[] = { "MatrixRotation", "MatrixPosition", "CameraPosition", "CameraPositionSniper", "PitchAxisAiming",
+		"AimingForward", "AimingUp", "RocketAiming", "SniperAiming", "CarAiming", "FreeAimFront" };
+	for (auto g : groups)
+		patchGroupEnabled[g] = GetBoolValueFromFile(pluginConfigFilePath, std::string("Patch_") + g + "=", true);
+	requireCloseCamera = GetBoolValueFromFile(pluginConfigFilePath, "RequireCloseCamera", true);
+	onFootCloseCameraValue = GetIntValueFromFile(pluginConfigFilePath, "OnFootCloseCameraValue", 0);
+	vehicleCloseCameraValue = GetIntValueFromFile(pluginConfigFilePath, "VehicleCloseCameraValue", 1);
+	headHeightOffset = GetFloatValueFromFile(pluginConfigFilePath, "HeadHeightOffset", 60.0f);
+	hideHead = GetBoolValueFromFile(pluginConfigFilePath, "HideHead", true);
+	cameraForwardOffset = GetFloatValueFromFile(pluginConfigFilePath, "CameraForwardOffset", 8.0f);
+	hidePlayerBody = GetBoolValueFromFile(pluginConfigFilePath, "HidePlayerBody", true);
+	showFeet = GetBoolValueFromFile(pluginConfigFilePath, "ShowFeet", true);
+	scopeBothEyes = GetBoolValueFromFile(pluginConfigFilePath, "ScopeBothEyes", false);
+	muzzleAim = GetBoolValueFromFile(pluginConfigFilePath, "MuzzleAim", true);
+	cameraSmoothing = GetFloatValueFromFile(pluginConfigFilePath, "CameraSmoothing", 0.25f);
+	vehicleCameraFromGame = GetIntValueFromFile(pluginConfigFilePath, "VehicleCameraFromGame", 1);
+	helicannonAim = GetIntValueFromFile(pluginConfigFilePath, "HelicannonAim", 1);
+	scopeHeadAim = GetBoolValueFromFile(pluginConfigFilePath, "ScopeHeadAim", true);
+	scopeScaleToFit = GetBoolValueFromFile(pluginConfigFilePath, "ScopeScaleToFit", true);
+	scopeMargin = GetFloatValueFromFile(pluginConfigFilePath, "ScopeMargin", 60.0f);
+	fixRadarInVehicle = GetBoolValueFromFile(pluginConfigFilePath, "FixRadarInVehicle", true);
+	showCrosshair = GetBoolValueFromFile(pluginConfigFilePath, "ShowCrosshair", false);
+	keepGameCrosshair = GetBoolValueFromFile(pluginConfigFilePath, "KeepGameCrosshair", true);
+	crosshairOffsetX = GetFloatValueFromFile(pluginConfigFilePath, "CrosshairOffsetX", 0.0f);
+	crosshairOffsetY = GetFloatValueFromFile(pluginConfigFilePath, "CrosshairOffsetY", 0.0f);
+	crosshairAimCorrection = GetBoolValueFromFile(pluginConfigFilePath, "CrosshairAimCorrection", true);
+	crosshairEye = GetIntValueFromFile(pluginConfigFilePath, "CrosshairEye", 0);
+	scopeOffset = glm::fvec3(GetFloatValueFromFile(pluginConfigFilePath, "SniperScopeOffsetX", 30.6871f), GetFloatValueFromFile(pluginConfigFilePath, "SniperScopeOffsetY", -0.22823f), GetFloatValueFromFile(pluginConfigFilePath, "SniperScopeOffsetZ", 15.6848f));
+	crosshairDistance = GetFloatValueFromFile(pluginConfigFilePath, "CrosshairDistance", 1000.0f);
+	crosshairSize = GetFloatValueFromFile(pluginConfigFilePath, "CrosshairSize", 20.0f);
+	extraAimCameraModes.clear();
+	std::string modes = GetStringValueFromFile(pluginConfigFilePath, "ExtraAimCameraModes", "");
+	size_t start = 0;
+	while (start < modes.size()) {
+		size_t end = modes.find(',', start);
+		std::string tok = modes.substr(start, end == std::string::npos ? std::string::npos : end - start);
+		try { if (!tok.empty()) extraAimCameraModes.insert(std::stoi(tok)); } catch (...) {}
+		if (end == std::string::npos) break;
+		start = end + 1;
+	}
 	if (debugMod) uevr::API::get()->log_info("Plugin Settings Updated");
 }
 
@@ -136,6 +182,11 @@ void SettingsManager::ApplyCameraSettings(SettingsManager::CameraModeSettings mo
 void SettingsManager::UpdateSettingsIfModifiedByPlayer()
 {
 	if (debugMod) uevr::API::get()->log_info("UpdateSettingsIfModified");
+	// opening both config files every frame is wasted work: check once a second
+	static ULONGLONG lastCheck = 0;
+	ULONGLONG now = GetTickCount64();
+	if (now - lastCheck < 1000) return;
+	lastCheck = now;
 
 	CheckSettingsModificationAndUpdate(pluginConfigFilePath, false);
 	if (uevrConfigWroteByPlugin) //Skip uevr config check if plugin write this frame
@@ -155,12 +206,12 @@ bool SettingsManager::CheckSettingsModificationAndUpdate(const std::string& file
 	{
 		if (uevr)
 		{
-			uevr::API::get()->log_info("File not found: %s", filePath.c_str());
+			if (debugMod) uevr::API::get()->log_info("File not found: %s", filePath.c_str());
 			return false;
 		}
 			
 		// File does not exist, create it with default values
-		uevr::API::get()->log_info("File not found: %s. Creating default config.", filePath.c_str());
+		if (debugMod) uevr::API::get()->log_info("File not found: %s. Creating default config.", filePath.c_str());
 
 		std::string defaultContent =
 			"[Left Handed Mode :] -- Must be configured here. 0 = disabled, 1 = Triggers Swap, 2 = Full inputs Swap\n"
@@ -183,7 +234,54 @@ bool SettingsManager::CheckSettingsModificationAndUpdate(const std::string& file
 			"Flying_DecoupledPitch=false\n"
 			"Flying_LerpPitch=true\n"
 			"Flying_LerpRoll=true\n"
-			"Flying_LerpYaw=true\n";
+			"Flying_LerpYaw=true\n"
+			"\n"
+			"[Vice City port :] -- Diagnostics and safety switches\n"
+			"ProbeLog=false\n"
+			"DebugLog=false\n"
+			"PerfLog=false\n"
+			"CameraHeadAim=true\n"
+			"EnableMemoryPatches=true\n"
+			"Patch_MatrixRotation=true\n"
+			"Patch_MatrixPosition=true\n"
+			"Patch_CameraPosition=true\n"
+			"Patch_CameraPositionSniper=true\n"
+			"Patch_PitchAxisAiming=true\n"
+			"Patch_AimingForward=true\n"
+			"Patch_AimingUp=true\n"
+			"Patch_RocketAiming=true\n"
+			"Patch_SniperAiming=true\n"
+			"Patch_CarAiming=true\n"
+			"RequireCloseCamera=true\n"
+			"OnFootCloseCameraValue=0\n"
+			"VehicleCloseCameraValue=1\n"
+			"ExtraAimCameraModes=\n"
+			"HeadHeightOffset=60.0\n"
+			"HideHead=true\n"
+			"CameraForwardOffset=8.0\n"
+			"HidePlayerBody=true\n"
+			"ShowFeet=true\n"
+			"ScopeBothEyes=false\n"
+			"MuzzleAim=true\n"
+			"CameraSmoothing=0.25\n"
+			"VehicleCameraFromGame=1\n"
+			"HelicannonAim=1\n"
+			"ScopeHeadAim=true\n"
+			"ScopeScaleToFit=true\n"
+			"ScopeMargin=60\n"
+			"FixRadarInVehicle=true\n"
+			"ShowCrosshair=false\n"
+			"KeepGameCrosshair=true\n"
+			"CrosshairOffsetX=0\n"
+			"CrosshairOffsetY=0\n"
+			"CrosshairAimCorrection=true\n"
+			"CrosshairEye=0\n"
+			"SniperScopeOffsetX=30.6871\n"
+			"SniperScopeOffsetY=-0.22823\n"
+			"SniperScopeOffsetZ=15.6848\n"
+			"CrosshairDistance=1000\n"
+			"CrosshairSize=20\n"
+			"Patch_FreeAimFront=true\n";
 
 		HANDLE hCreateFile = CreateFileA(filePath.c_str(), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
 		if (hCreateFile != INVALID_HANDLE_VALUE)
@@ -191,11 +289,11 @@ bool SettingsManager::CheckSettingsModificationAndUpdate(const std::string& file
 			DWORD bytesWritten;
 			WriteFile(hCreateFile, defaultContent.c_str(), static_cast<DWORD>(defaultContent.size()), &bytesWritten, NULL);
 			CloseHandle(hCreateFile);
-			uevr::API::get()->log_info("Default config created at: %s", filePath.c_str());
+			if (debugMod) uevr::API::get()->log_info("Default config created at: %s", filePath.c_str());
 		}
 		else
 		{
-			uevr::API::get()->log_info("Failed to create default config at: %s", filePath.c_str());
+			if (debugMod) uevr::API::get()->log_info("Failed to create default config at: %s", filePath.c_str());
 		}
 		return false;
 	}
@@ -216,7 +314,7 @@ bool SettingsManager::CheckSettingsModificationAndUpdate(const std::string& file
 				FetchPluginSettings();
 			}
 			CloseHandle(hFile);
-			uevr::API::get()->log_error("setting file has been modified");
+			if (debugMod) uevr::API::get()->log_error("setting file has been modified");
 			return true;  // File has been modified
 		}
 	}
@@ -232,7 +330,7 @@ void SettingsManager::SetBoolValueToFile(const std::string& filePath, const std:
 	HANDLE hFile = CreateFileA(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hFile == INVALID_HANDLE_VALUE)
 	{
-		uevr::API::get()->log_info("Failed to open %s for reading", filePath);
+		if (debugMod) uevr::API::get()->log_info("Failed to open %s for reading", filePath.c_str());
 		return;
 	}
 
@@ -267,11 +365,11 @@ void SettingsManager::SetBoolValueToFile(const std::string& filePath, const std:
 				DWORD bytesWritten;
 				WriteFile(hWriteFile, newContents.c_str(), static_cast<DWORD>(newContents.size()), &bytesWritten, NULL);
 				CloseHandle(hWriteFile);
-				uevr::API::get()->log_info("Updated %s to %s", key.c_str(), value ? "true" : "false");
+				if (debugMod) uevr::API::get()->log_info("Updated %s to %s", key.c_str(), value ? "true" : "false");
 			}
 			else
 			{
-				uevr::API::get()->log_info("Failed to open %s for writing", filePath);
+				if (debugMod) uevr::API::get()->log_info("Failed to open %s for writing", filePath.c_str());
 			}
 			return;
 		}
@@ -285,7 +383,7 @@ bool SettingsManager::GetBoolValueFromFile(const std::string& filePath, const st
 	HANDLE hFile = CreateFileA(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hFile == INVALID_HANDLE_VALUE)
 	{
-		uevr::API::get()->log_info("Failed to open %s", filePath);
+		if (debugMod) uevr::API::get()->log_info("Failed to open %s", filePath.c_str());
 		return defaultValue;
 	}
 
@@ -324,7 +422,7 @@ bool SettingsManager::GetBoolValueFromFile(const std::string& filePath, const st
 			if (valueStr == "true") return true;
 			if (valueStr == "false") return false;
 
-			uevr::API::get()->log_info("Error: Invalid bool value for key: %s", key.c_str());
+			if (debugMod) uevr::API::get()->log_info("Error: Invalid bool value for key: %s", key.c_str());
 		}
 	}
 
@@ -338,7 +436,7 @@ float SettingsManager::GetFloatValueFromFile(const std::string& filePath, const 
 	HANDLE hFile = CreateFileA(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hFile == INVALID_HANDLE_VALUE)
 	{
-		uevr::API::get()->log_info("Failed to open %s", filePath);
+		if (debugMod) uevr::API::get()->log_info("Failed to open %s", filePath.c_str());
 		return defaultValue;
 	}
 
@@ -368,7 +466,7 @@ float SettingsManager::GetFloatValueFromFile(const std::string& filePath, const 
 			}
 			catch (const std::invalid_argument&)
 			{
-				uevr::API::get()->log_info("Error: Invalid float value for key: %s", key.c_str());
+				if (debugMod) uevr::API::get()->log_info("Error: Invalid float value for key: %s", key.c_str());
 				return defaultValue;
 			}
 		}
@@ -384,7 +482,7 @@ void SettingsManager::SetIntValueToFile(const std::string& filePath, const std::
 	HANDLE hFile = CreateFileA(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hFile == INVALID_HANDLE_VALUE)
 	{
-		uevr::API::get()->log_info("Failed to open %s for reading", filePath);
+		if (debugMod) uevr::API::get()->log_info("Failed to open %s for reading", filePath.c_str());
 		return;
 	}
 
@@ -419,11 +517,11 @@ void SettingsManager::SetIntValueToFile(const std::string& filePath, const std::
 				DWORD bytesWritten;
 				WriteFile(hWriteFile, newContents.c_str(), static_cast<DWORD>(newContents.size()), &bytesWritten, NULL);
 				CloseHandle(hWriteFile);
-				uevr::API::get()->log_info("Updated %s to %s", key.c_str(), std::to_string(value));
+				if (debugMod) uevr::API::get()->log_info("Updated %s to %s", key.c_str(), std::to_string(value).c_str());
 			}
 			else
 			{
-				uevr::API::get()->log_info("Failed to open %s for writing", filePath);
+				if (debugMod) uevr::API::get()->log_info("Failed to open %s for writing", filePath.c_str());
 			}
 			return;
 		}
@@ -437,7 +535,7 @@ int SettingsManager::GetIntValueFromFile(const std::string& filePath, const std:
 	HANDLE hFile = CreateFileA(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hFile == INVALID_HANDLE_VALUE)
 	{
-		uevr::API::get()->log_info("Failed to open %s", filePath);
+		if (debugMod) uevr::API::get()->log_info("Failed to open %s", filePath.c_str());
 		return defaultValue;
 	}
 
@@ -467,7 +565,7 @@ int SettingsManager::GetIntValueFromFile(const std::string& filePath, const std:
 			}
 			catch (const std::invalid_argument&)
 			{
-				uevr::API::get()->log_info("Error: Invalid int value for key: %s", key.c_str());
+				if (debugMod) uevr::API::get()->log_info("Error: Invalid int value for key: %s", key.c_str());
 				return defaultValue;
 			}
 		}
@@ -476,10 +574,64 @@ int SettingsManager::GetIntValueFromFile(const std::string& filePath, const std:
 	return defaultValue;  // Return default if the key is not found
 }
 
+// Makes the UEVR UI follow the head (used while head aiming so the game crosshair stays on the gaze)
+void SettingsManager::SetUiFollowView(bool follow)
+{
+	static bool originalValue = false;
+	if (follow == uiFollowViewOverridden) return;
+	if (follow) originalValue = GetBoolValueFromFile(uevrConfigFilePath, "UI_FollowView", false);
+	SetBoolValueToFile(uevrConfigFilePath, "UI_FollowView", follow ? true : originalValue);
+	uevr::API::VR::reload_config();
+	uevrConfigWroteByPlugin = true;
+	uiFollowViewOverridden = follow;
+}
+
+void SettingsManager::SetUevrBoolAndReload(const std::string& key, bool value)
+{
+	SetBoolValueToFile(uevrConfigFilePath, key, value);
+	uevr::API::VR::reload_config();
+	uevrConfigWroteByPlugin = true;
+}
+
+bool SettingsManager::IsPatchGroupEnabled(const std::string& name) const
+{
+	auto it = patchGroupEnabled.find(name);
+	return it == patchGroupEnabled.end() ? true : it->second;
+}
+
+std::string SettingsManager::GetStringValueFromFile(const std::string& filePath, const std::string& key, const std::string& defaultValue)
+{
+	HANDLE hFile = CreateFileA(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (hFile == INVALID_HANDLE_VALUE)
+		return defaultValue;
+
+	DWORD bytesRead;
+	char buffer[1024];
+	std::string fileContents;
+	while (ReadFile(hFile, buffer, sizeof(buffer) - 1, &bytesRead, NULL) && bytesRead > 0)
+	{
+		buffer[bytesRead] = '\0';
+		fileContents.append(buffer);
+	}
+	CloseHandle(hFile);
+
+	size_t pos = fileContents.find(key + "=");
+	if (pos == std::string::npos)
+		return defaultValue;
+	size_t valueStart = pos + key.size() + 1;
+	size_t endOfLine = fileContents.find_first_of("\r\n", valueStart);
+	std::string valueStr = fileContents.substr(valueStart, endOfLine == std::string::npos ? std::string::npos : endOfLine - valueStart);
+	valueStr.erase(0, valueStr.find_first_not_of(" \t"));
+	valueStr.erase(valueStr.find_last_not_of(" \t") + 1);
+	return valueStr;
+}
+
 std::string GetDLLDirectory()
 {
 	char path[MAX_PATH];
-	HMODULE hModule = GetModuleHandleA("UEVR_GTASADE.dll"); // Get handle to the loaded DLL
+	HMODULE hModule = nullptr; // Handle of this plugin DLL, whatever its file name
+	GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		reinterpret_cast<LPCSTR>(&GetDLLDirectory), &hModule);
 
 	if (hModule)
 	{
@@ -494,9 +646,16 @@ std::string GetDLLDirectory()
 		}
 	}
 	else
-		uevr::API::get()->log_info("Failed to get module handle for UEVR_GTASADE.dll");
+		uevr::API::get()->log_error("Failed to get module handle for the plugin DLL");
 
 	return "Unknown";
+}
+
+std::string SettingsManager::GetProfileFilePath(const std::string& fileName)
+{
+	std::string path = GetConfigFilePath(true);
+	size_t pos = path.find_last_of("\\/");
+	return (pos == std::string::npos ? std::string() : path.substr(0, pos + 1)) + fileName;
 }
 
 void SettingsManager::GetAllConfigFilePaths()
@@ -525,4 +684,11 @@ std::string SettingsManager::GetConfigFilePath(bool uevr)
 	}
 
 	return fullPath + (uevr ? uevrSettingsFileName : pluginSettingsFileName); // Append "config.txt" or "UEVR_GTASADE_config.txt"
+}
+
+void SettingsManager::SetUevrIntAndReload(const std::string& key, int value)
+{
+	SetIntValueToFile(uevrConfigFilePath, key, value);
+	uevr::API::VR::reload_config();
+	uevrConfigWroteByPlugin = true;
 }

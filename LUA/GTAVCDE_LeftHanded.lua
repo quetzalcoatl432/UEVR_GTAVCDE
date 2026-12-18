@@ -1,3 +1,4 @@
+﻿-- Left handed mode for GTA Vice City DE. Configure it in UEVR_GTAVCDE_config.txt (values are sent by the C++ plugin).
 local api = uevr.api
 local vr = uevr.params.vr
 
@@ -42,3 +43,4 @@ uevr.sdk.callbacks.on_lua_event(function(event_name, event_string)
         print("isPlayerDriving : " .. tostring(isPlayerDriving))
     end
 end)
+

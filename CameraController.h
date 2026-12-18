@@ -108,6 +108,10 @@ public:
 	};
 	CameraMode currentCameraMode = None;
 	CameraMode previousCameraMode = None;
+	// Camera weapon view controlled by the game (false: handled like the sniper view, head view and head aim; CameraHeadAim)
+	bool cameraViewByGame = false;
+	bool IsGameCameraView() const { return currentCameraMode == Camera && cameraViewByGame; }
+	bool WasGameCameraView() const { return previousCameraMode == Camera && cameraViewByGame; }
 	bool camResetRequested = false;
 
 	enum class VehicleCameraMode {
@@ -137,4 +141,9 @@ public:
 	void ProcessHookedHeadPosition(float delta);
 	void FixUnderwaterView(bool enableFix);
 	bool underwaterViewFixed = false;
+	// Vice City
+	glm::fvec3 smoothedHeadOffset = { 0.0f, 0.0f, 0.0f };
+	bool headOffsetInitialized = false;
+	bool vehicleUsesGamePosition = false;
+	uintptr_t smoothedEntity = 0;
 };
